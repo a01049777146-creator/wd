@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Tetris Game</title>
+<style>
+  body {
+    background: #111;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 30px;
+    padding: 20px;
+    color: white;
+    font-family: sans-serif;
+  }
+  canvas {
+    border: 2px solid #fff;
+    background: #000;
+  }
+  .info {
+    font-size: 18px;
+  }
+  .info h2 {
+    margin-top: 0;
+    margin-bottom: 10px;
+  }
+  .info p {
+    margin: 4px 0;
+  }
+  .next-blocks, .hold-block {
+    margin-top: 20px;
+  }
+  .mini-canvas {
+    border: 1px solid #666;
+    background: #000;
+    margin-bottom: 10px;
+    image-rendering: pixelated;
+  }
+  .next-blocks > canvas, .hold-block > canvas {
+    display: block;
+    margin-bottom: 10px;
+  }
+</style>
+</head>
+<body>
+<canvas id="tetris" width="240" height="400"></canvas>
+<div class="info">
+  <h2>Score</h2>
+  <p>Points: <span id="score">0</span></p>
+  <p>Lines: <span id="lines">0</span></p>
+  <p>Controls:</p>
+  <ul>
+    <li>← / →: Move</li>
+    <li>↓: Soft Drop</li>
+    <li>↑: Rotate</li>
+    <li>Space: Hard Drop</li>
+    <li>Shift: Hold Block</li>
+    <li>S: Speed Toggle (x1, x2, x4, x6)</li>
+  </ul>
+  <div class="hold-block">
+    <h3>Hold</h3>
+    <canvas id="hold" class="mini-canvas" width="80" height="80"></canvas>
+  </div>
+  <div class="next-blocks">
+    <h3>Next 3</h3>
+    <canvas id="next1" class="mini-canvas" width="80" height="80"></canvas>
+    <canvas id="next2" class="mini-canvas" width="80" height="80"></canvas>
+    <canvas id="next3" class="mini-canvas" width="80" height="80"></canvas>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('tetris');
+const context = canvas.getContext('2d');
+context.scale(20, 20);
+
+const scoreElement = document.getElementById('score');
+const linesElement = document.getElementById('lines');
+
+const holdCanvas = document.getElementById('hold');
+const holdCtx = holdCanvas.getContext('2d');
+holdCtx.scale(20, 20);
+
+const nextCanvases = [
+  document.getElementById('next1').getContext('2d'),
+  document.getElementById('next2').getContext('2d'),
+  document.getElementById('next3').getContext('2d'),
+];
+nextCanvases.forEach(ctx => ctx.scale(20, 20));
+
+const colors = [
+  null,
+  '#FF0D72',
+  '#0DC2FF',
+  '#0DFF72',
+  '#F538FF',
+  '#FF8E0D',
+  '#FFE138',
+  '#3877FF',
+];
+
+function createMatrix(w, h) {
+  const matrix = [];
+  while (h--) matrix.push(new Array(w).fill(0));
+  return matrix;
+}
+
+function createPiece(type) {
+  if (type === 'T') return [
+    [0,1,0],
+    [1,1,1],
+    [0,0,0]
+  ];
+  if (type === 'O') return [
+    [2,2],
+    [2,2]
+  ];
+  if (type === 'L') return [
+    [0,0,3],
+    [3,3,3],
+    [0,0,0]
+  ];
+  if (type === 'J') return [
+    [4,0,0],
+    [4,4,4],
+    [0,0,0]
+  ];
+  if (type === 'I') return [
+    [0,5,0,0],
+    [0,5,0,0],
+    [0,5,0,0],
+    [0,5,0,0]
+  ];
+  if (type === 'S') return [
+    [0,6,6],
+    [6,6,0],
+    [0,0,0]
+  ];
+  if (type === 'Z') return [
+    [7,7,0],
+    [0,7,7],
+    [0,0,0]
+  ];
+}
+
+function drawMatrix(matrix, offset, ctx = context, ghost = false) {
+  matrix.forEach((row, y) => {
+    row.forEach((value, x) => {
+      if (value !== 0) {
+        ctx.fillStyle = ghost ? 'rgba(255,255,255,0.2)' : colors[value];
+        ctx.fillRect(x + offset.x, y + offset.y, 1, 1);
+      }
+    });
+  });
+}
+
+function draw() {
+  context.fillStyle = '#000';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  drawMatrix(arena, {x:0, y:0});
+  drawMatrix(getGhostMatrix(), ghostPosition(), context, true);
+  drawMatrix(player.matrix, player.pos);
+  drawHold();
+  drawNext();
+}
+
+function merge(arena, player) {
+  player.matrix.forEach((row, y) => {
+    row.forEach((value, x) => {
+      if (value !== 0) {
+        arena[y + player.pos.y][x + player.pos.x] = value;
+      }
+    });
+  });
+}
+
+function collide(arena, player) {
+  const [m, o] = [player.matrix, player.pos];
+  for (let y = 0; y < m.length; ++y) {
+    for (let x = 0; x < m[y].length; ++x) {
+      if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function rotate(matrix, dir) {
+  for (let y = 0; y < matrix.length; ++y) {
+    for (let x = 0; x < y; ++x) {
+      [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+    }
+  }
+  if (dir > 0) matrix.forEach(row => row.reverse());
+  else matrix.reverse();
+}
+
+function playerRotate(dir) {
+  const pos = player.pos.x;
+  let offset = 1;
+  rotate(player.matrix, dir);
+  while (collide(arena, player)) {
+    player.pos.x += offset;
+    offset = -(offset + (offset > 0 ? 1 : -1));
+    if (offset > player.matrix[0].length) {
+      rotate(player.matrix, -dir);
+      player.pos.x = pos;
+      return;
+    }
+  }
+}
+
+function playerMove(dir) {
+  player.pos.x += dir;
+  if (collide(arena, player)) {
+    player.pos.x -= dir;
+  }
+}
+
+function playerDrop() {
+  player.pos.y++;
+  if (collide(arena, player)) {
+    player.pos.y--;
+    merge(arena, player);
+    playerReset();
+    arenaSweep();
+    updateScore();
+  }
+  dropCounter = 0;
+}
+
+function playerHardDrop() {
+  while (!collide(arena, player)) {
+    player.pos.y++;
+  }
+  player.pos.y--;
+  merge(arena, player);
+  playerReset();
+  arenaSweep();
+  updateScore();
+  dropCounter = 0;
+}
+
+function playerReset() {
+  if (nextPieces.length === 0) {
+    nextPieces = generatePieces();
+  }
+  player.matrix = createPiece(nextPieces.shift());
+  player.pos.y = 0;
+  player.pos.x = Math.floor(arena[0].length / 2) - Math.floor(player.matrix[0].length / 2);
+  holdUsed = false;
+  if (collide(arena, player)) {
+    arena.forEach(row => row.fill(0));
+    player.score = 0;
+    player.lines = 0;
+    alert("Game Over!");
+    updateScore();
+  }
+}
+
+function arenaSweep() {
+  let rowCount = 0;
+  outer: for (let y = arena.length - 1; y >= 0; --y) {
+    for (let x = 0; x < arena[y].length; ++x) {
+      if (arena[y][x] === 0) {
+        continue outer;
+      }
+    }
+    const row = arena.splice(y, 1)[0].fill(0);
+    arena.unshift(row);
+    ++y;
+    rowCount++;
+  }
+  if (rowCount > 0) {
+    player.score += rowCount * 10;
+    player.lines += rowCount;
+  }
+}
+
+function updateScore() {
+  scoreElement.innerText = player.score;
+  linesElement.innerText = player.lines;
+}
+
+function getGhostMatrix() {
+  return player.matrix;
+}
+
+function ghostPosition() {
+  const ghost = { x: player.pos.x, y: player.pos.y };
+  while (!collide(arena, {matrix: player.matrix, pos: ghost})) {
+    ghost.y++;
+  }
+  ghost.y--;
+  return ghost;
+}
+
+// Hold 기능
+let holdPiece = null;
+let holdUsed = false; // 한 번 떨어뜨리기 전까지 hold 중복 방지
+
+function hold() {
+  if (holdUsed) return;
+  if (!holdPiece) {
+    holdPiece = player.matrix;
+    playerReset();
+  } else {
+    const temp = player.matrix;
+    player.matrix = holdPiece;
+    holdPiece = temp;
+    player.pos.y = 0;
+    player.pos.x = Math.floor(arena[0].length / 2) - Math.floor(player.matrix[0].length / 2);
+    if (collide(arena, player)) {
+      // 충돌 시 기존 블록으로 원복
+      player.matrix = holdPiece;
+      holdPiece = temp;
+    }
+  }
+  holdUsed = true;
+}
+
+function drawHold() {
+  holdCtx.fillStyle = '#000';
+  holdCtx.fillRect(0, 0, holdCanvas.width, holdCanvas.height);
+  if (holdPiece) {
+    const offset = {
+      x: Math.floor((4 - holdPiece[0].length) / 2),
+      y: Math.floor((4 - holdPiece.length) / 2)
+    };
+    drawMatrix(holdPiece, offset, holdCtx);
+  }
+}
+
+// 다음 블록 3개 표시 기능
+let nextPieces = [];
+
+function generatePieces() {
+  const pieces = 'TJLOSZI';
+  let bag = pieces.split('');
+  // 섞기 (Fisher-Yates shuffle)
+  for (let i = bag.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [bag[i], bag[j]] = [bag[j], bag[i]];
+  }
+  return bag;
+}
+
+function drawNext() {
+  for (let i = 0; i < 3; i++) {
+    const ctx = nextCanvases[i];
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 80, 80);
+    if (nextPieces[i]) {
+      const piece = createPiece(nextPieces[i]);
+      const offset = {
+        x: Math.floor((4 - piece[0].length) / 2),
+        y: Math.floor((4 - piece.length) / 2)
+      };
+      drawMatrix(piece, offset, ctx);
+    }
+  }
+}
+
+// 속도 조절 관련 변수
+let speedLevel = 0; // 0: 기본, 1: 2배, 2: 4배, 3: 6배
+const baseDropInterval = 1000;
+let dropInterval = baseDropInterval;
+
+let dropCounter = 0;
+let lastTime = 0;
+
+function update(time = 0) {
+  const deltaTime = time - lastTime;
+  lastTime = time;
+  dropCounter += deltaTime;
+  if (dropCounter > dropInterval) {
+    playerDrop();
+  }
+  draw();
+  requestAnimationFrame(update);
+}
+
+const arena = createMatrix(12, 20);
+
+const player = {
+  pos: {x: 0, y: 0},
+  matrix: null,
+  score: 0,
+  lines: 0,
+};
+
+nextPieces = generatePieces();
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'ArrowLeft') {
+    playerMove(-1);
+  } else if (event.key === 'ArrowRight') {
+    playerMove(1);
+  } else if (event.key === 'ArrowDown') {
+    playerDrop();
+  } else if (event.key === 'ArrowUp') {
+    playerRotate(1);
+  } else if (event.code === 'Space') {
+    playerHardDrop();
+  } else if (event.key === 'Shift') {
+    hold();
+  } else if (event.key.toLowerCase() === 's') {
+    // 속도 토글: 0 → 1 → 2 → 3 → 0 ...
+    speedLevel = (speedLevel + 1) % 4;
+    switch(speedLevel) {
+      case 0:
+        dropInterval = baseDropInterval;
+        break;
+      case 1:
+        dropInterval = baseDropInterval / 2; // 2배
+        break;
+      case 2:
+        dropInterval = baseDropInterval / 4; // 4배
+        break;
+      case 3:
+        dropInterval = baseDropInterval / 6; // 6배
+        break;
+    }
+  }
+});
+
+playerReset();
+update();
+</script>
+</body>
+</html>
+

@@ -1,0 +1,20 @@
+{
+  "name": "tetris-game",
+  "version": "1.0.0",
+  "description": "Classic Tetris game with hold and next piece preview",
+  "main": "index.html",
+  "scripts": {
+    "dev": "python -m http.server 3000 || npx serve .",
+    "start": "npx serve ."
+  },
+  "keywords": [
+    "tetris",
+    "game",
+    "javascript",
+    "html5",
+    "canvas"
+  ],
+  "author": "",
+  "license": "MIT"
+}
+
